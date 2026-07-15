@@ -9,6 +9,7 @@ import { Alert } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useDiary } from './useDiary'
 import { useAuth } from './useAuth'
+import { usePremiumCheckout } from './usePremiumCheckout'
 import { permissionsFor } from '@/lib/permissions'
 import type { Permissions } from '@/lib/permissions'
 import { partnerOptions, tournamentOptions } from '@/lib/derive'
@@ -42,6 +43,9 @@ export function AppActionsProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth()
   const diary = useDiary()
   const { data, error: diaryError, clearError } = diary
+  // Acquisto Premium: la UpgradeSheet qui sotto è l'altro punto vendita oltre a
+  // profilo.tsx. Il `busy` del checkout non serve: la sheet si chiude prima.
+  const { startCheckout } = usePremiumCheckout()
 
   const [modal, setModal] = useState<Modal>(null)
   const [editId, setEditId] = useState<string | null>(null)
@@ -212,7 +216,10 @@ export function AppActionsProvider({ children }: { children: ReactNode }) {
         <UpgradeSheet
           title={upgrade.title}
           message={upgrade.message}
-          onUpgrade={() => { track('upgrade_click'); setUpgrade(null); Alert.alert('Premium', 'Acquisto Premium in arrivo — l’integrazione dei pagamenti sarà disponibile a breve.') }}
+          // Si chiude PRIMA la sheet: su iOS la PaymentSheet nativa non riesce a
+          // presentarsi finché una Modal RN occupa il contesto di presentazione.
+          // `track('upgrade_click')` lo fa già startCheckout: non va duplicato.
+          onUpgrade={() => { setUpgrade(null); startCheckout() }}
           onSeePlans={() => { setUpgrade(null); router.navigate('/profilo') }}
           onClose={() => setUpgrade(null)}
         />
