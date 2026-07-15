@@ -8,7 +8,14 @@
 -- ⚠️ Queste colonne sono di proprietà del SERVER: le scrive solo la Edge Function
 -- `stripe-webhook`, che usa la service role key e bypassa la RLS. Nessuna policy
 -- deve permettere al client di scriverle — chi può scrivere `subscription_status`
--- o `plan` si auto-assegna il Premium gratis. Vedi DESIGN.md → "RLS da verificare".
+-- o `plan` si auto-assegna il Premium gratis.
+--
+-- ⚠️ DA CONTROLLARE PRIMA DI APPLICARLA: che nessuna policy UPDATE su
+-- public.profiles lasci al client `plan` / `subscription_status` /
+-- `stripe_customer_id`. Lo schema vive solo sul progetto remoto, quindi da qui
+-- non è verificabile. Indizio incoraggiante ma non una prova: l'avatar passa da
+-- una RPC (`set_avatar`) e i limiti da un trigger (`enforce_plan_limits`),
+-- quindi la tabella sembra già chiusa in scrittura.
 -- ============================================================================
 
 alter table public.profiles

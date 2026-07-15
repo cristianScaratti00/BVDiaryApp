@@ -19,7 +19,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method !== 'POST') return new Response('Metodo non consentito.', { status: 405 })
 
   // ------------------------------------------------------------------------
-  // SEAM — Ruolo 4 / deploy. Da implementare qui:
+  // SEAM — da riempire al deploy, quando esiste l'account Stripe:
   //
   //  1. Verificare la firma PRIMA di leggere il payload:
   //       const sig = req.headers.get('Stripe-Signature')

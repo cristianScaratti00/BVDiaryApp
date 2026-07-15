@@ -98,6 +98,17 @@ export function usePremiumCheckout(): PremiumCheckout {
       track('upgrade_success')
       await refreshSession()
       Alert.alert('Premium attivo', 'Il tuo piano Premium è stato attivato.')
+    } catch {
+      // I metodi di Stripe risolvono con `{ error }` quando il pagamento va
+      // storto, ma RIGETTANO se il modulo nativo salta: in Expo Go non esiste
+      // proprio (TurboModuleRegistry.getEnforcing lancia), e una `pk` valida
+      // basta a farci arrivare qui. Senza questo catch startCheckout violerebbe
+      // il proprio contratto ("non lancia mai"): i call-site lo chiamano
+      // fire-and-forget (onPress in profilo.tsx, setTimeout in useAppActions),
+      // quindi il rifiuto diventerebbe una unhandled rejection e il tap
+      // resterebbe senza risposta. Nessun addebito è possibile qui: si rigetta
+      // prima che la sheet arrivi a confermare.
+      Alert.alert('Premium', PAYMENTS_UNAVAILABLE_MESSAGE)
     } finally {
       setBusy(false)
     }

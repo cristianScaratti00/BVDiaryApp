@@ -13,7 +13,8 @@
 // Stato attuale: risponde SEMPRE con `error`. È il comportamento voluto per la
 // demo — la PaymentSheet si apre, l'utente preme "Paga", vede il messaggio e non
 // viene addebitato nulla. Il seam qui sotto va riempito solo quando esiste un
-// account Stripe. Vedi DESIGN.md → "Ruolo 4".
+// account Stripe: non deployare prima, perché è proprio il fallimento di questa
+// function a rendere sicura la demo.
 //
 // Deploy (NON eseguire finché non c'è l'account Stripe):
 //   supabase secrets set STRIPE_SECRET_KEY=sk_test_…
@@ -26,7 +27,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method !== 'POST') return json({ error: 'Metodo non consentito.' }, 405)
 
   // ------------------------------------------------------------------------
-  // SEAM — Ruolo 4 / deploy. Da implementare qui:
+  // SEAM — da riempire al deploy, quando esiste l'account Stripe:
   //
   //  1. Identificare l'utente dal JWT (MAI da un uid nel body: sarebbe falsificabile):
   //       const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
