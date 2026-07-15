@@ -19,6 +19,12 @@ export type Json =
 export type Database = {
   public: {
     Tables: {
+      // Le colonne stripe_* / subscription_* sono scritte SOLO dalla Edge Function
+      // `stripe-webhook` (service role). Compaiono qui perché fanno parte dello
+      // schema, non perché il client debba scriverle.
+      // ⚠️ Dichiarate prima che la migration sia applicata
+      // (supabase/migrations/20260715120000_stripe_columns.sql): nessun codice le
+      // legge ancora, quindi i tipi sono avanti di uno step rispetto al DB.
       profiles: {
         Row: {
           id: string
@@ -27,6 +33,10 @@ export type Database = {
           role: string
           plan: string
           avatar_url: string | null
+          stripe_customer_id: string | null
+          stripe_subscription_id: string | null
+          subscription_status: string | null
+          current_period_end: string | null
           created_at: string
           updated_at: string
         }
@@ -37,6 +47,10 @@ export type Database = {
           role?: string
           plan?: string
           avatar_url?: string | null
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          subscription_status?: string | null
+          current_period_end?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -47,6 +61,10 @@ export type Database = {
           role?: string
           plan?: string
           avatar_url?: string | null
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          subscription_status?: string | null
+          current_period_end?: string | null
           created_at?: string
           updated_at?: string
         }

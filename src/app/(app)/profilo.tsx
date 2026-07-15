@@ -7,22 +7,26 @@ import { decode as decodeBase64 } from 'base64-arraybuffer'
 import { Screen } from '@/components/Screen'
 import { Num, Lbl, Body, Card, Avatar, Badge, BackLink } from '@/components/ui'
 import { useAuth } from '@/hooks/useAuth'
+import { usePremiumCheckout } from '@/hooks/usePremiumCheckout'
 import { supabase } from '@/lib/supabase'
 import { BASE_LIMITS } from '@/lib/limits'
+import { PREMIUM_PRICE_LABEL, PREMIUM_PERIOD, PREMIUM_CTA } from '@/lib/payments'
 import { C } from '@/lib/theme'
 
 interface PlanCard { key: 'base' | 'premium'; name: string; price: string; period?: string; accent: string; features: string[] }
 const PLANS: PlanCard[] = [
   { key: 'base', name: 'Base', price: 'Gratis', accent: 'rgba(27,42,74,.5)', features: [`Fino a ${BASE_LIMITS.tournaments} tornei`, `Fino a ${BASE_LIMITS.partners} compagni`, 'Statistiche complete'] },
-  { key: 'premium', name: 'Premium', price: '€5', period: '/mese', accent: C.orange, features: ['Assistente AI per creare i tornei', 'Tornei e compagni illimitati', 'Diario dei tornei con foto', 'Filtri avanzati dashboard', 'Tutto del piano Base'] },
+  { key: 'premium', name: 'Premium', price: PREMIUM_PRICE_LABEL, period: PREMIUM_PERIOD, accent: C.orange, features: ['Assistente AI per creare i tornei', 'Tornei e compagni illimitati', 'Diario dei tornei con foto', 'Filtri avanzati dashboard', 'Tutto del piano Base'] },
 ]
 
 export default function ProfiloScreen() {
   const router = useRouter()
   const { session, logout, refreshSession } = useAuth()
   const [busy, setBusy] = useState(false)
+  // `busy` qui sopra è quello dell'avatar: il checkout ha il suo, i due flussi
+  // sono indipendenti e possono essere in corso separatamente.
+  const { startCheckout, busy: upgrading } = usePremiumCheckout()
   const plan = session?.plan ?? 'base'
-  const onUpgrade = () => Alert.alert('Premium', 'Acquisto Premium in arrivo — l’integrazione dei pagamenti sarà disponibile a breve.')
 
   const pickAvatar = async () => {
     if (busy) return
@@ -105,8 +109,8 @@ export default function ProfiloScreen() {
                 ))}
               </View>
               {p.key === 'premium' && !current && (
-                <Pressable onPress={onUpgrade} style={({ pressed }) => [{ marginTop: 18, paddingVertical: 12, borderRadius: 11, backgroundColor: C.orange, alignItems: 'center' }, pressed && { opacity: 0.7 }]}>
-                  <Body weight="bold" size={14} color="#fff">Passa a Premium · €5</Body>
+                <Pressable onPress={startCheckout} disabled={upgrading} style={({ pressed }) => [{ marginTop: 18, paddingVertical: 12, borderRadius: 11, backgroundColor: C.orange, alignItems: 'center' }, (pressed || upgrading) && { opacity: 0.7 }]}>
+                  <Body weight="bold" size={14} color="#fff">{upgrading ? '…' : PREMIUM_CTA}</Body>
                 </Pressable>
               )}
               {current && (

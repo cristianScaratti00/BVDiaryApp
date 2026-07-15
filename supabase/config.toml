@@ -1,0 +1,19 @@
+# ============================================================================
+# Config locale Supabase. Il repo non aveva una cartella supabase/: questo è lo
+# scaffold minimo, tenuto volutamente essenziale.
+#
+# ⚠️ `verify_jwt` è l'unica riga davvero importante qui:
+#   - create-premium-intent → true: la chiama l'utente loggato, il server deve
+#     sapere CHI paga (ricava l'uid dal JWT, non dal body: un uid nel body sarebbe
+#     falsificabile).
+#   - stripe-webhook → false: la chiama Stripe, che non ha un JWT Supabase. Con
+#     verify_jwt attivo ogni evento verrebbe respinto con 401. L'autenticità si
+#     verifica invece con la firma `Stripe-Signature`.
+# ============================================================================
+project_id = "bvdiary"
+
+[functions.create-premium-intent]
+verify_jwt = true
+
+[functions.stripe-webhook]
+verify_jwt = false

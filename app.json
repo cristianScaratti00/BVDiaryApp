@@ -11,6 +11,7 @@
       "bundleIdentifier": "com.c.scaratti.BVDiary"
     },
     "android": {
+      "package": "com.c.scaratti.BVDiary",
       "adaptiveIcon": {
         "backgroundColor": "#1B2A4A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -49,6 +50,13 @@
           "photosPermission": "L'app accede alle foto per allegarle ai tornei.",
           "savePhotosPermission": "L'app salva le storie dei tornei nella tua galleria.",
           "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "@stripe/stripe-react-native",
+        {
+          "merchantIdentifier": "merchant.com.c.scaratti.BVDiary",
+          "enableGooglePay": true
         }
       ]
     ],

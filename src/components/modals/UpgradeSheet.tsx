@@ -1,10 +1,14 @@
 import { View, Pressable } from 'react-native'
 import { Sheet, Title } from './Sheet'
 import { Card, Num, Lbl, Body } from '@/components/ui'
+import { PREMIUM_PRICE_LABEL, PREMIUM_PERIOD, PREMIUM_CTA } from '@/lib/payments'
 import { C } from '@/lib/theme'
 
 const PREMIUM_FEATURES = ['Tornei e compagni illimitati', 'Diario dei tornei con foto', 'Storia Instagram dei tornei', 'Filtri avanzati nella dashboard']
 
+// Componente presentazionale: non conosce Stripe, riceve `onUpgrade` da chi la
+// monta (useAppActions). Nessun `busy` qui: chi la monta la chiude PRIMA di
+// avviare il checkout, quindi non è mai visibile mentre il pagamento è in corso.
 export function UpgradeSheet({ title = 'Limite raggiunto', message, onUpgrade, onSeePlans, onClose }: {
   title?: string; message: string; onUpgrade: () => void; onSeePlans: () => void; onClose: () => void
 }) {
@@ -22,8 +26,8 @@ export function UpgradeSheet({ title = 'Limite raggiunto', message, onUpgrade, o
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
           <Lbl color={C.orange}>Premium</Lbl>
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
-            <Num size={26}>€5</Num>
-            <Body weight="bold" size={12} color={C.muted}>/mese</Body>
+            <Num size={26}>{PREMIUM_PRICE_LABEL}</Num>
+            <Body weight="bold" size={12} color={C.muted}>{PREMIUM_PERIOD}</Body>
           </View>
         </View>
         <View style={{ gap: 9, marginTop: 14 }}>
@@ -37,7 +41,7 @@ export function UpgradeSheet({ title = 'Limite raggiunto', message, onUpgrade, o
       </Card>
 
       <Pressable onPress={onUpgrade} style={({ pressed }) => [{ marginTop: 16, paddingVertical: 13, borderRadius: 11, backgroundColor: C.orange, alignItems: 'center' }, pressed && { opacity: 0.7 }]}>
-        <Body weight="bold" size={14.5} color="#fff">Passa a Premium · €5</Body>
+        <Body weight="bold" size={14.5} color="#fff">{PREMIUM_CTA}</Body>
       </Pressable>
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
         <Pressable onPress={onSeePlans} style={({ pressed }) => [{ flex: 1, paddingVertical: 12, borderRadius: 11, borderWidth: 1, borderColor: 'rgba(27,42,74,.16)', alignItems: 'center' }, pressed && { opacity: 0.7 }]}>

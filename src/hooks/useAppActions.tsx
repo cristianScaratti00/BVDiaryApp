@@ -9,6 +9,7 @@ import { Alert } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useDiary } from './useDiary'
 import { useAuth } from './useAuth'
+import { usePremiumCheckout } from './usePremiumCheckout'
 import { permissionsFor } from '@/lib/permissions'
 import type { Permissions } from '@/lib/permissions'
 import { partnerOptions, tournamentOptions } from '@/lib/derive'
@@ -21,6 +22,14 @@ import { UpgradeSheet } from '@/components/modals/UpgradeSheet'
 import { CreateMenu } from '@/components/modals/CreateMenu'
 
 type Modal = ModalKind | 'createMenu'
+
+// Attesa fra la chiusura di una Modal RN e la presentazione di UI nativa (vedi
+// `onUpgrade`). Non è un'animazione da assecondare — la Sheet monta la Modal con
+// `animationType="none"` — ma il tempo perché UIKit dismetta davvero la view
+// controller. Non basta un `setTimeout(…, 0)`: lo smontaggio della Modal e la
+// chiamata Alert/PaymentSheet viaggiano su code native diverse, quindi l'ordine
+// fra le due non è garantito dal solo rimandare al tick successivo.
+const NATIVE_HANDOFF_MS = 250
 
 interface AppActions {
   perm: Permissions
@@ -42,6 +51,9 @@ export function AppActionsProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth()
   const diary = useDiary()
   const { data, error: diaryError, clearError } = diary
+  // Acquisto Premium: la UpgradeSheet qui sotto è l'altro punto vendita oltre a
+  // profilo.tsx. Il `busy` del checkout non serve: la sheet si chiude prima.
+  const { startCheckout } = usePremiumCheckout()
 
   const [modal, setModal] = useState<Modal>(null)
   const [editId, setEditId] = useState<string | null>(null)
@@ -212,7 +224,19 @@ export function AppActionsProvider({ children }: { children: ReactNode }) {
         <UpgradeSheet
           title={upgrade.title}
           message={upgrade.message}
-          onUpgrade={() => { track('upgrade_click'); setUpgrade(null); Alert.alert('Premium', 'Acquisto Premium in arrivo — l’integrazione dei pagamenti sarà disponibile a breve.') }}
+          // Si chiude PRIMA la sheet: su iOS una view controller nativa (la
+          // PaymentSheet, o l'Alert della modalità `mock`) non riesce a
+          // presentarsi finché una Modal RN occupa il contesto di presentazione.
+          // Chiudere non basta però: `setUpgrade(null)` non smonta la Modal
+          // all'istante — React batcha lo stato dentro gli event handler — quindi
+          // uno `startCheckout()` chiamato qui di seguito partirebbe con la Modal
+          // ANCORA presentata. In `test`/`live` l'await di initPaymentSheet
+          // maschera la cosa; in `mock` l'Alert è sincrono, verrebbe presentato
+          // dalla view controller della Modal e smontato insieme a lei: il tap
+          // resterebbe senza risposta. Si rimanda quindi l'avvio (vedi
+          // NATIVE_HANDOFF_MS).
+          // `track('upgrade_click')` lo fa già startCheckout: non va duplicato.
+          onUpgrade={() => { setUpgrade(null); setTimeout(startCheckout, NATIVE_HANDOFF_MS) }}
           onSeePlans={() => { setUpgrade(null); router.navigate('/profilo') }}
           onClose={() => setUpgrade(null)}
         />

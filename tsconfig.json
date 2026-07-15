@@ -2,6 +2,12 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    // TypeScript 6 non tira più dentro da solo i pacchetti @types: senza questo,
+    // i globali di jest (describe/it/expect) non esistono e `npx tsc --noEmit`
+    // fallisce su ogni file di test. Il resto dei tipi arriva dagli import.
+    "types": [
+      "jest"
+    ],
     "paths": {
       "@/*": [
         "./src/*"
@@ -16,5 +22,9 @@
     "**/*.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "supabase/functions"
   ]
 }
