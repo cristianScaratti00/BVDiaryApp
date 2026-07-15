@@ -50,6 +50,13 @@
           "savePhotosPermission": "L'app salva le storie dei tornei nella tua galleria.",
           "isAccessMediaLocationEnabled": false
         }
+      ],
+      [
+        "@stripe/stripe-react-native",
+        {
+          "merchantIdentifier": "merchant.com.c.scaratti.BVDiary",
+          "enableGooglePay": true
+        }
       ]
     ],
     "experiments": {

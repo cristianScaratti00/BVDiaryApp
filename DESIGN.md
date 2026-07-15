@@ -1,8 +1,9 @@
 # Pagamento Premium con Stripe — design
 
-Stato: **scheletro**. I confini, i tipi e i due punti vendita sono a posto e
-l'app compila e gira; la chiamata vera a Stripe è ancora un seam. Questo
-documento registra le decisioni e dice a ciascun ruolo successivo cosa costruire.
+Stato: **client completo** (ruolo 2 fatto). Il seam è riempito: `usePremiumCheckout`
+apre davvero la PaymentSheet. Resta da provare sul campo (ruolo 3) e da riempire le
+due Edge Function (ruolo 4, solo quando esiste l'account Stripe). Questo documento
+registra le decisioni e dice a ciascun ruolo successivo cosa costruire.
 
 L'obiettivo dichiarato è una **demo**: la PaymentSheet si apre, mostra i wallet,
 l'utente preme "Paga" e il flusso si ferma con un messaggio pulito. Nessun
@@ -35,7 +36,10 @@ Regole che tengono in piedi il disegno:
 
 - **`lib/payments.ts` non conosce React**; **`usePremiumCheckout` non conosce la
   UI**; **le schermate non conoscono Stripe** — vedono solo `startCheckout()` e
-  `busy`. Riempire il seam non tocca nessun call-site.
+  `busy`. Riempire il seam non tocca nessun call-site — previsione **verificata**:
+  il ruolo 2 ha riempito il seam senza modificare né `profilo.tsx` né
+  `useAppActions.tsx`. `@stripe/stripe-react-native` è importato in esattamente due
+  file: `usePremiumCheckout.tsx` e `(app)/_layout.tsx` (che monta il provider).
 - **`payments.ts` è l'unica fonte del prezzo.** Prima `€5` / `/mese` erano
   scritti a mano in `profilo.tsx` e `UpgradeSheet.tsx`; ora entrambi importano le
   costanti. L'importo per Stripe (`PREMIUM_AMOUNT_CENTS`) vive accanto
@@ -173,27 +177,61 @@ POST { paymentMethodId: string, amount: number, currency: string }
 
 ## 6. Cosa costruisce ogni ruolo
 
-### Ruolo 2 — client Stripe
+### Ruolo 2 — client Stripe ✅ FATTO
 
-1. `npx expo install @stripe/stripe-react-native react-native-webview`
-   — **`expo install`, non `npm install`**: quest'ultimo prenderebbe la 0.68.0,
-   fuori dal pin di SDK 57 (0.64.0 / 13.16.1).
-2. `app.json` → plugin (`android.package` **è già stato aggiunto**):
-   ```json
-   ["@stripe/stripe-react-native", {
-     "merchantIdentifier": "merchant.com.c.scaratti.BVDiary",
-     "enableGooglePay": true
-   }]
-   ```
-   `merchantIdentifier` deve combaciare con `APPLE_MERCHANT_ID` in `payments.ts`.
-3. `npx expo prebuild` e **committare il churn**: `ios/` è versionata.
-4. Montare `StripeProvider` in cima a `src/app/(app)/_layout.tsx`:
-   ```tsx
-   <StripeProvider publishableKey={STRIPE_PUBLISHABLE_KEY} merchantIdentifier={APPLE_MERCHANT_ID} urlScheme={STRIPE_URL_SCHEME}>
-   ```
-   Con key vuota fa no-op (§4.1): si monta comunque, senza condizionali.
-5. Riempire il seam in `src/hooks/usePremiumCheckout.tsx`. Il blocco commentato
-   contiene già il codice con le firme verificate: rimuovere l'`Alert` finale.
+Installato (`expo install`, versioni **esattamente** sul pin di SDK 57:
+`@stripe/stripe-react-native@0.64.0`, `react-native-webview@13.16.1`), plugin in
+`app.json` in forma array con le props, `prebuild -p ios` eseguito e churn
+committato, `StripeProvider` in cima a `(app)/_layout.tsx`, seam riempito.
+
+Le tre correzioni di §4.1 sono state **ri-verificate sul pacchetto installato** e
+sono tutte confermate. In più, controprova sul punto 2: rimettendo lo snippet
+originale del piano (`{ error: { localizedMessage } }`) `tsc` fallisce davvero con
+`TS2739 … missing … code, message` → il tipo è stringente come descritto.
+
+**Claim 1 rafforzato**: `useStripe.js` non contiene né `createContext`, né
+`useContext`, né alcun `throw` — è solo un wrapper di `useCallback`. Quindi
+chiamare `useStripe()` in modalità `mock` (initStripe mai partito) **non può far
+crashare** la schermata Profilo. È la garanzia che regge la verifica #4.
+
+#### ⚠️ Trappola per il ruolo 3: `pod install` e la locale
+
+`npx expo prebuild -p ios` **fallisce** su questo checkout con:
+
+```
+Unicode Normalization not appropriate for ASCII-8BIT (Encoding::CompatibilityError)
+```
+
+Non è un problema di Stripe: è CocoaPods che non digerisce il path del worktree
+(spazi + `Application Support`) quando la locale non è UTF-8. Peggio, il tentativo
+fallito **cancella** `Podfile.lock`, la `xcworkspace` e `PrivacyInfo.xcprivacy`.
+
+Rimedio — esportare la locale prima di qualunque comando che tocchi i pod:
+
+```sh
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+```
+
+Vale anche per `npx expo run:ios` (verifica #5), che invoca `pod install`.
+Se i tre file risultano cancellati, non ripristinarli a mano: basta rilanciare
+`pod install` in `ios/` con la locale giusta.
+
+#### Perché `android/` non è committata
+
+Il prebuild è stato limitato a `-p ios`: nel repo **solo `ios/` è versionata**
+(23 file), `android/` non è mai esistita. Generarla ora avrebbe aggiunto centinaia
+di file non richiesti. Non serve: `expo run:android` la rigenera al volo dalla CNG,
+e il plugin scrive lì la meta-data `com.google.android.gms.wallet.api.enabled`
+(`enableGooglePay: true`) al momento del prebuild implicito. Google Pay (verifica
+#6) resta quindi testabile senza altro lavoro.
+
+#### `RCTNewArchEnabled` sparito da Info.plist — non è una regressione
+
+Il prebuild ha riscritto `Info.plist` (rientro a 2 spazi invece dei tab) e ne ha
+**tolto `RCTNewArchEnabled`**. È voluto: in RN 0.86 `RCTIsNewArchEnabled()`
+(`React/Base/RCTUtils.mm`) è `return YES;` **hardcoded** e non legge più la chiave,
+e nessun template di SDK 57 la emette. La new arch resta attiva — `Podfile.lock`
+infatti risolve `stripe-react-native/NewArch (= 0.64.0)`.
 
 ### Ruolo 3 — verifica sul campo
 
@@ -211,13 +249,20 @@ seam in `supabase/functions/`. **Non deployare prima**: il fallimento di
 
 | # | Cosa | Come | Stato |
 |---|---|---|---|
-| 1 | Type check | `npx tsc --noEmit` | ✅ pulito |
-| 2 | Il bundle si costruisce | `npx expo export --platform ios` | ✅ ok |
+| 1 | Type check | `npx tsc --noEmit` | ✅ pulito, col seam riempito |
+| 2 | Il bundle si costruisce | `npx expo export --platform ios` | ✅ ok (5.2MB hbc) |
 | 3 | Nessuno stub residuo | assente dal bundle in utf8 e utf-16 | ✅ |
+| 3b | Il client Stripe è **nel** bundle | `pp_partner_JBN7LkABco2yUu` (StripeProvider), `merchant.com.…`, `create-premium-intent` presenti nell'hbc | ✅ ruolo 2 |
+| 3c | Coerenza merchant id / scheme | `payments.ts` ↔ `app.json` ↔ entitlements ↔ `CFBundleURLSchemes` | ✅ ruolo 2 |
 | 4 | Modalità `mock` | `npx expo start` → Profilo → "Passa a Premium" → Alert, nessun crash | ⬜ ruolo 3 |
 | 5 | Modalità `test` | dev build + `pk_test` → la sheet si apre → `4242…` → "Paga" → errore pulito; Dashboard Stripe: **zero** intent | ⬜ ruolo 3 |
 | 6 | Google Pay | `npx expo run:android` → bottone Google Pay (`testEnv: true`) | ⬜ ruolo 3 |
 | 7 | Non-regressione | i gate esistenti (diario, filtri, story, foto) reggono; un `base` vede ancora la UpgradeSheet | ⬜ ruolo 3 |
+
+Sui punti 3b/3c: `STRIPE_RETURN_URL` **non** si trova nel bundle come stringa
+intera, e non è un errore — `` `${STRIPE_URL_SCHEME}://stripe-redirect` `` è un
+template literal concatenato a runtime. Nell'hbc ci sono i due pezzi separati
+(`bvdiary` e `://stripe-redirect`). Chi ripete la verifica non si allarmi.
 
 Il punto 4 è il più importante: è l'unica cosa che la sola documentazione non
 poteva confermare, ed è la ragione per cui il flag corto-circuita prima di toccare

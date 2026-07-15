@@ -4,17 +4,25 @@
 // (profilo.tsx e la UpgradeSheet dentro useAppActions.tsx) chiamano solo
 // `startCheckout()` e leggono `busy`, senza sapere nulla di Stripe.
 //
-// ⚠️ SCHELETRO — la parte Stripe è ancora un seam (vedi il blocco marcato più
-// sotto). Oggi il hook si comporta come la modalità `mock` in tutte le modalità:
-// mostra l'avviso e non addebita. Il contratto pubblico (PremiumCheckout) è però
-// definitivo: chi lo consuma non cambierà quando il seam verrà riempito.
-// Dettagli e istruzioni: DESIGN.md → "Ruolo 2".
+// Il client NON scrive mai `plan`: paga, e poi rilegge il profilo. È il webhook
+// lato server (stripe-webhook) l'unico a promuovere l'utente a premium — un
+// pagamento "riuscito" sul dispositivo non è una prova che i soldi siano arrivati.
 // ============================================================================
 import { useState, useCallback } from 'react'
 import { Alert } from 'react-native'
+import { useStripe, PaymentSheetError } from '@stripe/stripe-react-native'
 import { useAuth } from './useAuth'
 import { track } from '@/lib/analytics'
-import { paymentsMode, PAYMENTS_UNAVAILABLE_MESSAGE } from '@/lib/payments'
+import {
+  paymentsMode,
+  createPremiumIntent,
+  PAYMENTS_UNAVAILABLE_MESSAGE,
+  MERCHANT_DISPLAY_NAME,
+  MERCHANT_COUNTRY_CODE,
+  STRIPE_RETURN_URL,
+  PREMIUM_AMOUNT_CENTS,
+  PREMIUM_CURRENCY,
+} from '@/lib/payments'
 
 export interface PremiumCheckout {
   // Avvia l'acquisto. Non lancia mai: gli errori diventano Alert o messaggi
@@ -29,6 +37,7 @@ export function usePremiumCheckout(): PremiumCheckout {
   // `refreshSession` è l'UNICA via per cui un cambio piano arriva in memoria: un
   // update su profiles non emette eventi auth (vedi il commento in useAuth.tsx).
   const { refreshSession } = useAuth()
+  const { initPaymentSheet, presentPaymentSheet } = useStripe()
   const [busy, setBusy] = useState(false)
 
   const startCheckout = useCallback(async () => {
@@ -45,57 +54,54 @@ export function usePremiumCheckout(): PremiumCheckout {
         return
       }
 
-      // ----------------------------------------------------------------------
-      // SEAM — Ruolo 2: qui va il ciclo PaymentSheet. Rimuovere l'Alert qui sotto.
-      //
-      // Contratto verificato su @stripe/stripe-react-native@0.64.0 (il pin di
-      // Expo SDK 57), da `lib/typescript/src/types/PaymentSheet.d.ts`:
-      //
-      //   const { error: initErr } = await initPaymentSheet({
-      //     merchantDisplayName: MERCHANT_DISPLAY_NAME,
-      //     returnURL: STRIPE_RETURN_URL,            // 3DS/SCA: obbligatorio in UE
-      //     applePay: { merchantCountryCode: MERCHANT_COUNTRY_CODE },
-      //     googlePay: { merchantCountryCode: MERCHANT_COUNTRY_CODE, testEnv: mode === 'test' },
-      //     intentConfiguration: {
-      //       mode: { amount: PREMIUM_AMOUNT_CENTS, currencyCode: PREMIUM_CURRENCY },
-      //       // confirmHandler è invocato SOLO quando l'utente preme "Paga":
-      //       // aprire la sheet non crea alcun intent e non addebita nulla.
-      //       confirmHandler: async (paymentMethod, _shouldSave, intentCreationCallback) => {
-      //         const res = await createPremiumIntent(paymentMethod.id)
-      //         if (!res.ok) {
-      //           // IntentCreationError = StripeError<'Failed'>: `code` e `message`
-      //           // sono OBBLIGATORI, solo `localizedMessage` è mostrato nella sheet.
-      //           intentCreationCallback({
-      //             error: { code: 'Failed', message: res.error, localizedMessage: res.error },
-      //           })
-      //           return
-      //         }
-      //         intentCreationCallback({ clientSecret: res.clientSecret })
-      //       },
-      //     },
-      //   })
-      //   if (initErr) { Alert.alert('Premium', initErr.localizedMessage ?? initErr.message); return }
-      //
-      //   const { error: payErr } = await presentPaymentSheet()
-      //   // Annullare non è un errore: niente Alert (PaymentSheetError.Canceled === 'Canceled').
-      //   if (payErr?.code === PaymentSheetError.Canceled) return
-      //   if (payErr) { Alert.alert('Premium', payErr.localizedMessage ?? payErr.message); return }
-      //
-      //   // Pagato: il piano lo scrive il webhook lato server, quindi si rilegge
-      //   // il profilo invece di assumere premium in locale.
-      //   track('upgrade_success')
-      //   await refreshSession()
-      //   Alert.alert('Premium attivo', 'Il tuo piano Premium è stato attivato.')
-      //
-      // Finché `create-premium-intent` non è deployata, createPremiumIntent
-      // ritorna sempre errore → la sheet si apre, mostra il messaggio e non
-      // addebita. È il risultato atteso della demo.
-      // ----------------------------------------------------------------------
-      Alert.alert('Premium', PAYMENTS_UNAVAILABLE_MESSAGE)
+      const { error: initErr } = await initPaymentSheet({
+        merchantDisplayName: MERCHANT_DISPLAY_NAME,
+        returnURL: STRIPE_RETURN_URL, // 3DS/SCA: obbligatorio in UE, senza resta appeso nel browser
+        applePay: { merchantCountryCode: MERCHANT_COUNTRY_CODE },
+        googlePay: { merchantCountryCode: MERCHANT_COUNTRY_CODE, testEnv: mode === 'test' },
+        intentConfiguration: {
+          mode: { amount: PREMIUM_AMOUNT_CENTS, currencyCode: PREMIUM_CURRENCY },
+          // Deferred intent: `confirmHandler` è invocato SOLO quando l'utente
+          // preme "Paga". Aprire la sheet non crea nessun PaymentIntent e non
+          // addebita nulla — è ciò che rende possibile la demo senza server.
+          confirmHandler: async (paymentMethod, _shouldSavePaymentMethod, intentCreationCallback) => {
+            const res = await createPremiumIntent(paymentMethod.id)
+            if (!res.ok) {
+              // IntentCreationError = StripeError<'Failed'>: `code` e `message`
+              // sono obbligatori, ma nella sheet si legge solo localizedMessage.
+              intentCreationCallback({
+                error: { code: 'Failed', message: res.error, localizedMessage: res.error },
+              })
+              return
+            }
+            intentCreationCallback({ clientSecret: res.clientSecret })
+          },
+        },
+      })
+      if (initErr) {
+        Alert.alert('Premium', initErr.localizedMessage ?? initErr.message)
+        return
+      }
+
+      const { error: payErr } = await presentPaymentSheet()
+      // Annullare non è un errore: nessun Alert. Ci si finisce anche dopo aver
+      // letto l'errore del confirmHandler e chiuso la sheet, che è il percorso
+      // atteso finché `create-premium-intent` non è deployata.
+      if (payErr?.code === PaymentSheetError.Canceled) return
+      if (payErr) {
+        Alert.alert('Premium', payErr.localizedMessage ?? payErr.message)
+        return
+      }
+
+      // Pagato: il piano lo scrive il webhook, quindi si rilegge il profilo
+      // invece di assumere `premium` in locale.
+      track('upgrade_success')
+      await refreshSession()
+      Alert.alert('Premium attivo', 'Il tuo piano Premium è stato attivato.')
     } finally {
       setBusy(false)
     }
-  }, [busy, refreshSession])
+  }, [busy, refreshSession, initPaymentSheet, presentPaymentSheet])
 
   return { startCheckout, busy }
 }
