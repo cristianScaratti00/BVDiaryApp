@@ -23,6 +23,14 @@ import { CreateMenu } from '@/components/modals/CreateMenu'
 
 type Modal = ModalKind | 'createMenu'
 
+// Attesa fra la chiusura di una Modal RN e la presentazione di UI nativa (vedi
+// `onUpgrade`). Non è un'animazione da assecondare — la Sheet monta la Modal con
+// `animationType="none"` — ma il tempo perché UIKit dismetta davvero la view
+// controller. Non basta un `setTimeout(…, 0)`: lo smontaggio della Modal e la
+// chiamata Alert/PaymentSheet viaggiano su code native diverse, quindi l'ordine
+// fra le due non è garantito dal solo rimandare al tick successivo.
+const NATIVE_HANDOFF_MS = 250
+
 interface AppActions {
   perm: Permissions
   openTorneo: (id: string | null) => void
@@ -216,10 +224,19 @@ export function AppActionsProvider({ children }: { children: ReactNode }) {
         <UpgradeSheet
           title={upgrade.title}
           message={upgrade.message}
-          // Si chiude PRIMA la sheet: su iOS la PaymentSheet nativa non riesce a
+          // Si chiude PRIMA la sheet: su iOS una view controller nativa (la
+          // PaymentSheet, o l'Alert della modalità `mock`) non riesce a
           // presentarsi finché una Modal RN occupa il contesto di presentazione.
+          // Chiudere non basta però: `setUpgrade(null)` non smonta la Modal
+          // all'istante — React batcha lo stato dentro gli event handler — quindi
+          // uno `startCheckout()` chiamato qui di seguito partirebbe con la Modal
+          // ANCORA presentata. In `test`/`live` l'await di initPaymentSheet
+          // maschera la cosa; in `mock` l'Alert è sincrono, verrebbe presentato
+          // dalla view controller della Modal e smontato insieme a lei: il tap
+          // resterebbe senza risposta. Si rimanda quindi l'avvio (vedi
+          // NATIVE_HANDOFF_MS).
           // `track('upgrade_click')` lo fa già startCheckout: non va duplicato.
-          onUpgrade={() => { setUpgrade(null); startCheckout() }}
+          onUpgrade={() => { setUpgrade(null); setTimeout(startCheckout, NATIVE_HANDOFF_MS) }}
           onSeePlans={() => { setUpgrade(null); router.navigate('/profilo') }}
           onClose={() => setUpgrade(null)}
         />

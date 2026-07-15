@@ -1,9 +1,13 @@
 # Pagamento Premium con Stripe — design
 
-Stato: **client completo** (ruolo 2 fatto). Il seam è riempito: `usePremiumCheckout`
-apre davvero la PaymentSheet. Resta da provare sul campo (ruolo 3) e da riempire le
-due Edge Function (ruolo 4, solo quando esiste l'account Stripe). Questo documento
-registra le decisioni e dice a ciascun ruolo successivo cosa costruire.
+Stato: **client completo, mai eseguito.** Il seam è riempito (ruolo 2):
+`usePremiumCheckout` apre davvero la PaymentSheet. Il ruolo 3 ha verificato quel
+che si verifica staticamente e ha corretto un bug nel passaggio UpgradeSheet →
+checkout (§4.5), ma **la prova sul campo resta da fare: senza un `.env` Supabase
+l'app non parte, quindi nessuno ha ancora visto la sheet aprirsi** (§7.1).
+Restano poi le due Edge Function (ruolo 4, solo quando esiste l'account Stripe).
+Questo documento registra le decisioni e dice a ciascun ruolo successivo cosa
+costruire.
 
 L'obiettivo dichiarato è una **demo**: la PaymentSheet si apre, mostra i wallet,
 l'utente preme "Paga" e il flusso si ferma con un messaggio pulito. Nessun
@@ -126,13 +130,44 @@ nessun PaymentIntent. **È il comportamento voluto, non un bug.**
 con la registrazione), qui è fail-**closed** (rete assente → errore). Un errore di
 rete non deve mai diventare un "pagato".
 
-### 4.5 La UpgradeSheet si chiude prima del checkout
+### 4.5 La UpgradeSheet si chiude prima del checkout — e il checkout la aspetta
 
 Su iOS una view controller nativa non si presenta finché una `Modal` RN occupa il
 contesto di presentazione: `onUpgrade` fa `setUpgrade(null)` **prima** di
 `startCheckout()`. Per lo stesso motivo la `UpgradeSheet` **non ha** una prop
 `busy`: non è mai visibile mentre il pagamento è in corso (`profilo.tsx`, che non
 è una modale, il suo `busy` ce l'ha).
+
+**Correzione del ruolo 3 — chiudere prima non bastava.** `setUpgrade(null)` non
+smonta la `Modal` all'istante: React batcha lo stato dentro gli event handler,
+quindi lo `startCheckout()` che seguiva sulla stessa riga partiva con la Modal
+**ancora presentata**. Conseguenze asimmetriche fra le modalità:
+
+- in `test`/`live` il problema era **mascherato**: `await initPaymentSheet(...)`
+  costa un round-trip di rete, e nel frattempo la Modal sparisce;
+- in `mock` — la modalità di **default della demo**, quella senza key —
+  `Alert.alert` è invocato **sincronicamente**, quindi veniva presentato dalla
+  view controller della Modal e smontato insieme a lei: **il tap su "Passa a
+  Premium" restava senza risposta.**
+
+Il fix rimanda l'avvio di `NATIVE_HANDOFF_MS` (`useAppActions.tsx`). Il precedente
+è nel codice stesso: `doDeleteTorneo` mostra un Alert e chiude la modale **solo
+dentro** la callback dell'Alert — in tutto il repo il flusso Premium era l'unico
+punto che chiudeva una modale e presentava UI nativa nello stesso tick.
+
+Perché non `onDismiss` della `Modal`, che sarebbe il segnale esatto: (a) è
+**iOS-only**, quindi su Android il checkout non partirebbe mai — una regressione;
+(b) `Modal.js` rimuove la subscription in `componentWillUnmount`
+(`node_modules/react-native/Libraries/Modal/Modal.js:258`) e il commento a riga 58
+dice esplicitamente *"the view will be destroyed before the callback is fired"* —
+con la Modal smontata da `{upgrade && …}` l'evento non arriverebbe comunque.
+Usarlo richiederebbe di tenere la Modal montata e pilotare `visible`, cioè
+rifattorizzare `Sheet.tsx` — che è condivisa da **tutti** i modali dell'app.
+Sproporzionato rispetto al raggio del problema.
+
+Perché non `setTimeout(…, 0)`: lo smontaggio della Modal e la chiamata
+Alert/PaymentSheet viaggiano su **code native diverse**, quindi rimandare al tick
+successivo non garantisce l'ordine fra le due.
 
 ### 4.6 Sicurezza — chi può dire "sei Premium"
 
@@ -233,11 +268,23 @@ Il prebuild ha riscritto `Info.plist` (rientro a 2 spazi invece dei tab) e ne ha
 e nessun template di SDK 57 la emette. La new arch resta attiva — `Podfile.lock`
 infatti risolve `stripe-react-native/NewArch (= 0.64.0)`.
 
-### Ruolo 3 — verifica sul campo
+### Ruolo 3 — verifica sul campo ⚠️ PARZIALE
 
-Vedi §7. In sintesi: `mock` senza key (nessun crash all'avvio), `test` con
-`pk_test` su **dev build** (non Expo Go), Google Pay su Android, e la
-non-regressione dei gate Premium esistenti.
+**Le verifiche a runtime (4, 5, 6) NON sono state fatte: sono bloccate a monte
+dall'assenza di un `.env` con le credenziali Supabase — vedi §7.1.** Chi eredita
+non dia per verificato il comportamento della PaymentSheet sul dispositivo:
+nessuno l'ha ancora vista aprirsi.
+
+Fatto invece:
+
+- **Verifiche statiche**: `tsc --noEmit` pulito, export del bundle iOS ok,
+  nessuno stub residuo, `limits.ts`/`permissions.ts` mai toccati dai commit
+  Stripe (verifica 7), lint invariato (27 = 27).
+- **Un bug trovato e corretto** nel percorso UpgradeSheet → checkout: la modale
+  veniva chiusa e il checkout avviato **nello stesso tick**, e in modalità `mock`
+  l'Alert veniva smontato insieme alla sheet → tap senza risposta. Vedi §4.5.
+  Corretto in `useAppActions.tsx`; il fix è ragionato sul sorgente, **non
+  osservato a runtime** (§7.1).
 
 ### Ruolo 4 — server (solo quando esiste l'account Stripe)
 
@@ -254,10 +301,43 @@ seam in `supabase/functions/`. **Non deployare prima**: il fallimento di
 | 3 | Nessuno stub residuo | assente dal bundle in utf8 e utf-16 | ✅ |
 | 3b | Il client Stripe è **nel** bundle | `pp_partner_JBN7LkABco2yUu` (StripeProvider), `merchant.com.…`, `create-premium-intent` presenti nell'hbc | ✅ ruolo 2 |
 | 3c | Coerenza merchant id / scheme | `payments.ts` ↔ `app.json` ↔ entitlements ↔ `CFBundleURLSchemes` | ✅ ruolo 2 |
-| 4 | Modalità `mock` | `npx expo start` → Profilo → "Passa a Premium" → Alert, nessun crash | ⬜ ruolo 3 |
-| 5 | Modalità `test` | dev build + `pk_test` → la sheet si apre → `4242…` → "Paga" → errore pulito; Dashboard Stripe: **zero** intent | ⬜ ruolo 3 |
-| 6 | Google Pay | `npx expo run:android` → bottone Google Pay (`testEnv: true`) | ⬜ ruolo 3 |
-| 7 | Non-regressione | i gate esistenti (diario, filtri, story, foto) reggono; un `base` vede ancora la UpgradeSheet | ⬜ ruolo 3 |
+| 4 | Modalità `mock` | `npx expo start` → Profilo → "Passa a Premium" → Alert, nessun crash | 🚧 **bloccata** — vedi §7.1 |
+| 5 | Modalità `test` | dev build + `pk_test` → la sheet si apre → `4242…` → "Paga" → errore pulito; Dashboard Stripe: **zero** intent | 🚧 **bloccata** — serve la `pk_test` |
+| 6 | Google Pay | `npx expo run:android` → bottone Google Pay (`testEnv: true`) | 🚧 **bloccata** — serve la `pk_test` |
+| 7 | Non-regressione | i gate esistenti (diario, filtri, story, foto) reggono; un `base` vede ancora la UpgradeSheet | 🟡 statica — `limits.ts`/`permissions.ts` **non toccati** da nessun commit Stripe (`git diff HEAD~3 -- …` vuoto); il gating non è mai stato sul percorso del pagamento |
+| 8 | Lint invariato | `npx expo lint`: **27 findings prima, 27 dopo** il fix del ruolo 3 (tutti preesistenti, `diario.tsx` + l'effect `diaryError`) | ✅ ruolo 3 |
+| 9 | Il bundle regge il fix | `npx expo export --platform ios` dopo la modifica | ✅ 5.2MB hbc |
+
+### 7.1 Perché le verifiche a runtime sono bloccate (ruolo 3)
+
+**Non ho potuto eseguire l'app, e nessuna delle tre verifiche a runtime è stata
+fatta.** Il motivo non è Stripe:
+
+> `src/lib/supabase.ts:17` fa `throw` a **import time** se mancano
+> `EXPO_PUBLIC_SUPABASE_URL` / `EXPO_PUBLIC_SUPABASE_ANON_KEY`. Nel repo esiste
+> solo `.env.example`: **non c'è `.env`**, e le credenziali del progetto Supabase
+> non sono nel worktree. Senza, l'app non arriva nemmeno al primo render — e
+> `payments.ts` importa `supabase`, quindi il modulo dei pagamenti cade con lei.
+
+Anche con un `.env` fittizio l'app si avvia ma si ferma al **login**: Profilo e
+UpgradeSheet vivono dentro il gruppo `(app)`, cioè dietro una sessione valida. Non
+esiste un bypass di sviluppo. Le verifiche 4–6 richiedono quindi, **nell'ordine**:
+
+1. un `.env` con le credenziali Supabase reali **+ un account di test per il login**
+   → sblocca la verifica 4 (`mock`);
+2. una `pk_test_…` dalla Dashboard Stripe → sblocca la 5;
+3. un dev build Android (`expo run:android`) → sblocca la 6.
+
+Per l'export ho usato credenziali fittizie: bastano a far compilare il bundle
+(sono lette a runtime, non a build time), **non** a far girare l'app.
+
+Il fix di §4.5 è quindi **ragionato sul sorgente, non osservato**: poggia su tre
+fatti verificati nei file (il batching di React negli event handler; la Modal RN
+come view controller presentata — `Modal.js:58`, *"the view will be destroyed"*; e
+l'Alert RN che si presenta da `RCTPresentedViewController()`, cioè dalla VC più in
+alto). Resta un ragionamento: **chi sblocca la verifica 4 lo confermi sul campo.**
+È a basso rischio — rimandare di 250 ms non rompe nulla se la race non si
+manifesta — ma non è dimostrato.
 
 Sui punti 3b/3c: `STRIPE_RETURN_URL` **non** si trova nel bundle come stringa
 intera, e non è un errore — `` `${STRIPE_URL_SCHEME}://stripe-redirect` `` è un
@@ -274,6 +354,14 @@ Stripe.
 
 ## 8. Aperto / da verificare
 
+- **Niente è mai stato eseguito** (ruolo 3, §7.1). Manca un `.env` con le
+  credenziali Supabase e un utente di test: l'app fa `throw` all'import di
+  `supabase.ts` e comunque si fermerebbe al login. È il **primo** blocco da
+  togliere — viene prima della `pk_test`, perché senza login non si arriva né a
+  Profilo né alla UpgradeSheet, cioè ai due soli punti da cui si compra il Premium.
+- **Il fix di §4.5 è ragionato, non osservato.** Da confermare insieme alla
+  verifica 4. Se la race si manifestasse ancora, la leva è `NATIVE_HANDOFF_MS` in
+  `useAppActions.tsx`.
 - **RLS su `profiles`** — non verificabile da qui: il repo non conteneva una
   cartella `supabase/` e lo schema vive solo sul progetto remoto. Prima di
   deployare, **controllare che nessuna policy `UPDATE` lasci al client
